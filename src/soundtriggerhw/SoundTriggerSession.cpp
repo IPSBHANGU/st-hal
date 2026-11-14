@@ -71,7 +71,7 @@ int SoundTriggerSession::stopRecognition()
 std::string SoundTriggerSession::getModuleVersion()
 {
     int status = 0;
-    char version[PAL_SOUND_TRIGGER_MAX_STRING_LEN];
+    char version[PAL_SOUND_TRIGGER_MAX_STRING_LEN] = {};
     pal_param_payload *paramPayload = nullptr;
     struct version_arch_payload *versionPayload = nullptr;
 
@@ -139,7 +139,9 @@ void SoundTriggerSession::onCallback(uint32_t *eventData)
         sessionLockStatus = mSessionMutex.try_lock();
     } while(!sessionLockStatus && isSessionActive_l());
 
-    if (isSessionActive_l()) {
+    // State may become ACTIVE again after the try-lock loop exits. Never
+    // deliver or unlock without actually owning the session mutex.
+    if (sessionLockStatus && isSessionActive_l()) {
         if (palEvent->type == PAL_SOUND_MODEL_TYPE_GENERIC) {
             onRecognitionCallback_l(palEvent);
         } else {
@@ -179,8 +181,8 @@ void SoundTriggerSession::onPhraseRecognitionCallback_l(
 int SoundTriggerSession::openPALStream(pal_stream_type_t stream)
 {
     int status = 0;
-    struct pal_stream_attributes streamAttributes;
-    struct pal_device device;
+    struct pal_stream_attributes streamAttributes = {};
+    struct pal_device device = {};
 
     STHAL_VERBOSE(LOG_TAG, "Enter");
 
@@ -231,6 +233,10 @@ int SoundTriggerSession::configurePALSession_l(const SoundModel &model,
     status = pal_stream_set_param(mPalHandle,
                                   PAL_PARAM_ID_LOAD_SOUND_MODEL,
                                   paramPayload);
+    if (status) {
+        pal_stream_close(mPalHandle);
+        mPalHandle = nullptr;
+    }
 
 exit:
     STHAL_INFO(LOG_TAG, "Exit, status = %d", status);
@@ -342,8 +348,12 @@ int SoundTriggerSession::startRecognition_l(int32_t deviceHandle, int32_t ioHand
         goto exit;
     }
 
+    // Detection can arrive before start returns. Publish the active state
+    // while retaining the session mutex, so the callback waits for startup.
+    setSessionState_l(SessionState::ACTIVE);
     status = pal_stream_start(mPalHandle);
     if (status) {
+        setSessionState_l(SessionState::LOADED);
         STHAL_ERR(LOG_TAG, "error, failed to start PAL stream, status = %d", status);
         goto exit;
     }
@@ -361,6 +371,9 @@ int SoundTriggerSession::stopRecognition_l()
 
     STHAL_INFO(LOG_TAG, "Enter, handle %d", mSessionHandle);
 
+    // A callback waiting for this mutex must be able to leave before PAL
+    // waits for its event thread during stop or unload.
+    setSessionState_l(SessionState::STOPPING);
     status = pal_stream_stop(mPalHandle);
     if (status) {
         STHAL_ERR(LOG_TAG, "error, failed to stop PAL stream, status = %d", status);

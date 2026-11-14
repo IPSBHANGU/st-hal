@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <mutex>
+#include <atomic>
 
 #include "PalDefs.h"
 
@@ -63,7 +64,7 @@ private:
 
     SoundModelHandle mSessionHandle;
     std::mutex mSessionMutex;
-    SessionState mSessionState = SessionState::IDLE;
+    std::atomic<SessionState> mSessionState{SessionState::IDLE};
     std::shared_ptr<ISoundTriggerHwCallback> mClientCallback;
 
     pal_stream_handle_t *mPalHandle = nullptr;
