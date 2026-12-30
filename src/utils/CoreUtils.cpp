@@ -162,6 +162,7 @@ Status CoreUtils::convertHalErrorCodeToAidlStatus(int halError)
         case -EBUSY:
             return Status::RESOURCE_CONTENTION;
         case -ENOSYS:
+        case -EOPNOTSUPP:
             return Status::OPERATION_NOT_SUPPORTED;
         case -EPERM:
             return Status::TEMPORARY_PERMISSION_DENIED;
