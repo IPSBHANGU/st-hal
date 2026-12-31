@@ -14,6 +14,7 @@
 #include <utils/CoreUtils.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <log/log.h>
 #include <thread>
@@ -103,8 +104,7 @@ exit:
         }
         mPalHandle = nullptr;
     }
-    if (paramPayload != nullptr)
-        delete paramPayload;
+    std::free(paramPayload);
 
     STHAL_VERBOSE(LOG_TAG, "Exit, status = %d, version = %s", status, version);
     return version;
