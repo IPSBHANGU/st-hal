@@ -309,11 +309,18 @@ int SoundTriggerSession::unloadSoundModel_l()
         }
     }
 
-    status = pal_stream_close(mPalHandle);
-    if (status) {
-        STHAL_ERR(LOG_TAG, "Failed to close PAL stream, status = %d", status);
-    }
+    // Same as stop: release the session mutex around PAL close so callbacks
+    // blocked on it can finish instead of wedging the watchdog.
+    pal_stream_handle_t *handle = mPalHandle;
     mPalHandle = nullptr;
+    mSessionMutex.unlock();
+    if (handle != nullptr) {
+        status = pal_stream_close(handle);
+        if (status) {
+            STHAL_ERR(LOG_TAG, "Failed to close PAL stream, status = %d", status);
+        }
+    }
+    mSessionMutex.lock();
 
     setSessionState_l(SessionState::IDLE);
 
@@ -371,14 +378,20 @@ int SoundTriggerSession::stopRecognition_l()
 
     STHAL_INFO(LOG_TAG, "Enter, handle %d", mSessionHandle);
 
-    // A callback waiting for this mutex must be able to leave before PAL
-    // waits for its event thread during stop or unload.
+    // Mark STOPPING under the session lock, then release it around
+    // pal_stream_stop(). Holding mSessionMutex across PAL stop deadlocks with
+    // detection callbacks and trips SoundTriggerHalWatchdog (3s) which reboots
+    // the HAL and kills audioserver — breaking A2DP mid-stream.
     setSessionState_l(SessionState::STOPPING);
-    status = pal_stream_stop(mPalHandle);
-    if (status) {
-        STHAL_ERR(LOG_TAG, "error, failed to stop PAL stream, status = %d", status);
+    pal_stream_handle_t *handle = mPalHandle;
+    mSessionMutex.unlock();
+    if (handle != nullptr) {
+        status = pal_stream_stop(handle);
+        if (status) {
+            STHAL_ERR(LOG_TAG, "error, failed to stop PAL stream, status = %d", status);
+        }
     }
-
+    mSessionMutex.lock();
     setSessionState_l(SessionState::STOPPED);
 
     STHAL_INFO(LOG_TAG, "Exit, handle %d, status = %d", mSessionHandle, status);
